@@ -319,7 +319,7 @@ static void characters_of(struct scene *scene, const struct editor_tab *tab, siz
 		size_t column = c.width || !c.column ? c.column : c.column - 1, at = c.offset - start;
 		enum syntax_class class;
 
-		if (c.column >= view->left + columns)
+		if (column >= view->left + columns)
 			break;
 		if (column < view->left || c.codepoint == ' ')
 			continue;
@@ -469,9 +469,11 @@ static void prompt(struct scene *scene, int32_t x, int32_t y, int32_t end)
 			      editor->focused ? SELECTION : SELECTION_INACTIVE);
 	}
 	text_chars_init(text, 0, &c);
-	while (text_chars_next(text, &c) && c.column < view->left + columns) {
+	while (text_chars_next(text, &c)) {
 		size_t column = c.width || !c.column ? c.column : c.column - 1;
 
+		if (column >= view->left + columns)
+			break;
 		if (column >= view->left && c.codepoint != ' ')
 			glyph(scene, rect->x + (column - view->left) * cell, y, c.codepoint, TEXT);
 	}

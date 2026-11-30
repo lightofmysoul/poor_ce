@@ -2764,3 +2764,84 @@ TEST(editor_jumps_from_queries_through_late_pastes)
 	stop(&editor, &loop);
 	project_fini(&project);
 }
+
+static bool glyph_at(struct frame *frame, struct atlas *atlas, uint32_t codepoint, int32_t x, int32_t y)
+{
+	uint16_t u, v;
+
+	assert(atlas_find(atlas, codepoint, &u, &v));
+	foreach_array_const_ref(arrview_first(frame->count, frame->quads), quad)
+		if (quad->u == u && quad->v == v && quad->x == x && quad->y == y)
+			return true;
+	return false;
+}
+
+/* A combining mark over the last visible column shows, in both the document and the query */
+TEST(editor_draws_combining_mark_at_right_edge)
+{
+	static struct project project;
+	static struct atlas atlas;
+	static struct frame frame;
+	struct editor_tab *tab;
+	struct poor_loop loop;
+	struct font font;
+	char line[SEARCH_BYTES];
+	size_t columns;
+	int32_t x, y;
+
+	loop_init(&loop);
+	log_init(&loop, "editor-test");
+	project_init(&project);
+	write_file(&project, "main.c", "");
+	assert(font_init(&font, 15));
+	atlas_init(&atlas, &font);
+	editor_init(&editor, &loop, &listener, &memory);
+	editor_start(&editor, project.root, nullptr);
+	editor_resize(&editor, 800, 600, 10, 20, 4, 120);
+	editor_focus(&editor, true);
+	editor_open(&editor, project.path);
+	tab = loaded(&editor, &loop);
+
+	columns = view_columns(&tab->document.view);
+	assert(columns > 1 && columns + 5 <= ARRAY_SIZE(line));
+	memset(line, 'a', columns - 1);
+	memcpy(line + columns - 1, "e\xcc\x81x\xcc\x82", 6);
+	assert(document_insert(&tab->document, arrview_first(columns + 5, line), false));
+	assert(document_place(&tab->document, 0, false));
+	editor_layout(&editor);
+	assert(!tab->document.view.left && view_columns(&tab->document.view) == columns);
+	x = editor.text_rect.x + tab->document.view.padding + (int32_t)(columns - 1) * editor.cell_width;
+	y = editor.text_rect.y + tab->document.view.padding;
+	scene_build(&editor, &atlas, &frame);
+	assert(glyph_at(&frame, &atlas, 'e', x, y));
+	assert(glyph_at(&frame, &atlas, 0x301, x, y));
+	assert(!glyph_at(&frame, &atlas, 'x', x + editor.cell_width, y));
+	assert(!glyph_at(&frame, &atlas, 0x302, x + editor.cell_width, y));
+
+	type(&editor, XKB_KEY_f, SEAT_CONTROL, "");
+	type(&editor, XKB_KEY_b, 0, "b");
+	run_until(&loop, find_counted(&editor.find));
+	editor_layout(&editor);
+	columns = view_columns(&editor.find.query.view);
+	assert(columns > 1 && columns + 5 <= ARRAY_SIZE(line));
+	memset(line, 'b', columns - 1);
+	memcpy(line + columns - 1, "e\xcc\x81x\xcc\x82", 6);
+	type(&editor, XKB_KEY_a, SEAT_CONTROL, "");
+	type(&editor, XKB_KEY_v, SEAT_CONTROL, "");
+	editor_paste(&editor, arrview_first(columns + 5, line));
+	run_until(&loop, find_counted(&editor.find));
+	type(&editor, XKB_KEY_Home, 0, "");
+	editor_layout(&editor);
+	assert(!editor.find.query.view.left && view_columns(&editor.find.query.view) == columns);
+	x = editor.query_rect.x + (int32_t)(columns - 1) * editor.cell_width;
+	y = editor.status_rect.y + editor.padding;
+	scene_build(&editor, &atlas, &frame);
+	assert(glyph_at(&frame, &atlas, 'e', x, y));
+	assert(glyph_at(&frame, &atlas, 0x301, x, y));
+	assert(!glyph_at(&frame, &atlas, 'x', x + editor.cell_width, y));
+	assert(!glyph_at(&frame, &atlas, 0x302, x + editor.cell_width, y));
+
+	stop(&editor, &loop);
+	font_fini(&font);
+	project_fini(&project);
+}
